@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>教師管理系統</title>
+    <style>
+        body { font-family: sans-serif; background-color: #f4e4bc; color: #2c1e14; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; }
+        .container { background: white; padding: 40px; border-radius: 10px; box-shadow: 0 10px 20px rgba(0,0,0,0.2); width: 80%; max-width: 600px; text-align: center; }
+        h1 { border-bottom: 2px solid #8d6e63; padding-bottom: 10px; }
+        .form-group { margin-bottom: 20px; }
+        input { padding: 10px; font-size: 16px; width: 80%; border: 1px solid #ccc; border-radius: 5px; }
+        button { padding: 10px 20px; font-size: 16px; background-color: #5d4037; color: white; border: none; border-radius: 5px; cursor: pointer; transition: 0.3s; }
+        button:hover { background-color: #8d6e63; }
+        #dashboard { display: none; margin-top: 30px; }
+        table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+        th, td { border: 1px solid #8d6e63; padding: 10px; text-align: left; }
+        th { background-color: #eaddc5; }
+        #end-btn { background-color: #e74c3c; margin-top: 20px; }
+        #end-btn:hover { background-color: #c0392b; }
+    </style>
+</head>
+<body>
+
+<div class="container" id="setup-container">
+    <h1>建立遊戲班級</h1>
+    <div class="form-group">
+        <input type="text" id="school-input" placeholder="請輸入學校名稱 (例: 小明國小)">
+    </div>
+    <div class="form-group">
+        <input type="text" id="class-input" placeholder="請輸入班級名稱 (例: 三年四班)">
+    </div>
+    <p style="font-size: 14px; color: #e74c3c; font-weight: bold; margin-bottom: 20px;">
+        ⚠️ 提醒：請務必記住您輸入的名稱。若中途關閉網頁，<br>只要輸入「完全一樣」的學校與班級即可接續進度！
+    </p>
+    <button onclick="startSession()">建立並開始追蹤</button>
+    <p id="status-msg" style="color: #666;"></p>
+</div>
+
+<div class="container" id="dashboard">
+    <h1 id="dashboard-title"></h1>
+    <p>資料每 5 秒自動更新...</p>
+    
+    <table>
+        <thead>
+            <tr>
+                <th>學生姓名</th>
+                <th>解謎進度</th>
+                <th>遊戲狀態</th>
+            </tr>
+        </thead>
+        <tbody id="student-data-body">
+            <!-- 學生資料會顯示在這裡 -->
+        </tbody>
+    </table>
+
+    <button id="end-btn" onclick="endGame()">結束遊戲</button>
+</div>
+
+
+ <script>
+    // ⚠️ 貼上你剛剛重新部署取得的 URL
+    const API_URL = "https://script.google.com/macros/s/AKfycbxbtIl8bYb8vy38SebQ92J8FHnP2F3I3fO-HZVdEzjRIrbtCRegSjoiCM7xK91PDNuw/exec"; 
+    
+    let currentSchool = "";
+    let currentClass = "";
+    let pollInterval = null;
+
+    // --- 共用的 fetch 設定，加入防 CORS 阻擋與處理重新導向的參數 ---
+    const fetchOptions = {
+        method: 'POST',
+        redirect: 'follow', // 💡 允許跟隨 Google 伺服器的重新導向
+        headers: {
+            "Content-Type": "text/plain;charset=utf-8" // 💡 偽裝成純文字發送，避免觸發嚴格的跨網域檢查
+        }
+    };
+
+    // 1. 建立班級
+    async function startSession() {
+        currentSchool = document.getElementById('school-input').value.trim();
+        currentClass = document.getElementById('class-input').value.trim();
+        const statusMsg = document.getElementById('status-msg');
+
+        if (!currentSchool || !currentClass) {
+            statusMsg.innerText = "請輸入學校與班級！";
+            statusMsg.style.color = "red";
+            return;
+        }
+
+        statusMsg.innerText = "正在聯絡資料庫建立班級中，請稍候...";
+        statusMsg.style.color = "#666";
+
+        try {
+            const response = await fetch(API_URL, {
+                ...fetchOptions, // 沿用我們上一階段加好的防阻擋設定
+                body: JSON.stringify({
+                    action: 'createClass',
+                    school: currentSchool,
+                    className: currentClass
+                })
+            });
+            const result = await response.json();
+
+            // 💡 核心修改：判斷是否為 success (新建) 或 exists (現有)
+            if (result.status === "success" || result.status === "exists") {
+                
+                // 如果是現有班級，跳出提醒告訴老師
+                if (result.status === "exists") {
+                    alert("系統偵測到此「學校與班級」已經建立過，已為您自動載入現有進度！");
+                }
+
+                // 切換介面
+                document.getElementById('setup-container').style.display = 'none';
+                document.getElementById('dashboard').style.display = 'block';
+                document.getElementById('dashboard-title').innerText = `${currentSchool} ${currentClass} 進度面板`;
+                
+                // 啟動自動輪詢
+                fetchData(); 
+                pollInterval = setInterval(fetchData, 5000);
+            } else {
+                statusMsg.innerText = "資料庫回傳錯誤：" + result.message;
+            }
+        } catch (error) {
+            statusMsg.innerText = "連線失敗，請確認 Google 後台設定。";
+            console.error(error);
+        }
+    }
+    
+
+    // 2. 自動取得最新資料
+    async function fetchData() {
+        try {
+            const response = await fetch(API_URL, {
+                ...fetchOptions,
+                body: JSON.stringify({
+                    action: 'getData',
+                    school: currentSchool,
+                    className: currentClass
+                })
+            });
+            const result = await response.json();
+
+            if (result.status === "success") {
+                const tbody = document.getElementById('student-data-body');
+                tbody.innerHTML = ""; 
+                
+                if (result.data.length === 0) {
+                    tbody.innerHTML = "<tr><td colspan='3' style='text-align:center;'>目前尚無學生資料</td></tr>";
+                } else {
+                    result.data.forEach(row => {
+                        const tr = document.createElement('tr');
+                        tr.innerHTML = `<td>${row[0] || ''}</td><td>${row[1] || ''}</td><td>${row[2] || ''}</td>`;
+                        tbody.appendChild(tr);
+                    });
+                }
+            }
+        } catch (error) {
+            console.log("抓取資料時發生錯誤:", error);
+        }
+    }
+
+    // 3. 結束遊戲
+    async function endGame() {
+        if (!confirm("確定要結束遊戲嗎？這將會把 end 寫入 C3 儲存格。")) return;
+
+        try {
+            const response = await fetch(API_URL, {
+                ...fetchOptions,
+                body: JSON.stringify({
+                    action: 'endGame',
+                    school: currentSchool,
+                    className: currentClass
+                })
+            });
+            const result = await response.json();
+
+            if (result.status === "success") {
+                alert("已成功發送結束指令！");
+                clearInterval(pollInterval); 
+            }
+        } catch (error) {
+            alert("發送結束指令失敗。");
+        }
+    }
+</script>
+
+</body>
+</html>
